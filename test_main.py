@@ -5,6 +5,7 @@ from fastapi.testclient import TestClient
 
 import database
 from main import app
+from concurrent.futures import ThreadPoolExecutor
 
 client = TestClient(app)
 
@@ -74,3 +75,45 @@ def test_sem_idempotency_key_retorna_422():
     resp = client.post("/api/v1/orders", json=ORDER)
 
     assert resp.status_code == 422
+
+def test_requisicoes_simultaneas_criam_apenas_uma_ordem():
+    headers = novo_header()
+
+    def enviar(_):
+        return client.post("/api/v1/orders", json=ORDER, headers=headers)
+
+    with ThreadPoolExecutor(max_workers=10) as pool:
+        respostas = list(pool.map(enviar, range(10)))
+
+    codigos = [r.status_code for r in respostas]
+    ids = {r.json()["id"] for r in respostas if r.status_code == 201}
+
+    # só uma ordem foi realmente criada
+    assert len(ids) == 1
+    # todo mundo recebeu 201 (dono ou réplica) ou 409 (em andamento)
+    assert set(codigos) <= {201, 409}
+
+    with database.get_connection() as conn:
+        total = conn.execute("SELECT COUNT(*) FROM idempotency_keys").fetchone()[0]
+    assert total == 1
+
+def test_erro_de_validacao_tem_formato_padrao():
+    corpo = {**ORDER, "amount": -5}
+    resp = client.post("/api/v1/orders", json=corpo, headers=novo_header())
+
+    erro = resp.json()["error"]
+    assert resp.status_code == 422
+    assert erro["code"] == "VALIDATION_ERROR"
+    assert erro["details"][0]["field"] == "amount"
+
+
+def test_chave_reutilizada_tem_formato_padrao():
+    headers = novo_header()
+    client.post("/api/v1/orders", json=ORDER, headers=headers)
+
+    resp = client.post(
+        "/api/v1/orders", json={**ORDER, "amount": 200.00}, headers=headers
+    )
+
+    assert resp.status_code == 422
+    assert resp.json()["error"]["code"] == "IDEMPOTENCY_KEY_REUSED"
