@@ -6,6 +6,7 @@ from fastapi.testclient import TestClient
 import database
 from main import app
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta, timezone
 
 client = TestClient(app)
 
@@ -117,3 +118,40 @@ def test_chave_reutilizada_tem_formato_padrao():
 
     assert resp.status_code == 422
     assert resp.json()["error"]["code"] == "IDEMPOTENCY_KEY_REUSED"
+
+
+def _envelhecer(key: str, **delta):
+    """Muda o created_at da chave para o passado."""
+    antigo = (datetime.now(timezone.utc) - timedelta(**delta)).isoformat()
+    with database.get_connection() as conn:
+        conn.execute(
+            "UPDATE idempotency_keys SET created_at = ? WHERE key = ?",
+            (antigo, key),
+        )
+
+
+def test_limpeza_apaga_chaves_antigas():
+    headers = novo_header()
+    client.post("/api/v1/orders", json=ORDER, headers=headers)
+    _envelhecer(headers["Idempotency-Key"], hours=25)
+
+    apagadas = database.delete_old_records(hours=24)
+
+    assert apagadas == 1
+    assert database.get_record(headers["Idempotency-Key"]) is None
+
+
+def test_limpeza_preserva_chaves_recentes():
+    headers = novo_header()
+    client.post("/api/v1/orders", json=ORDER, headers=headers)
+
+    assert database.delete_old_records(hours=24) == 0
+
+
+def test_libera_chave_presa_em_processing():
+    key = str(uuid.uuid4())
+    database.reserve_key(key, "hash-qualquer")  # fica PROCESSING
+    _envelhecer(key, seconds=60)
+
+    assert database.release_stale_processing(seconds=30) == 1
+    assert database.get_record(key) is None

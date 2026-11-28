@@ -99,3 +99,14 @@ def delete_old_records(hours: int = 24) -> int:
 def clear_all() -> None:
     with get_connection() as conn:
         conn.execute("DELETE FROM idempotency_keys")
+
+
+def release_stale_processing(seconds: int = 30) -> int:
+    """Libera chaves presas em PROCESSING há mais de X segundos."""
+    limite = (datetime.now(timezone.utc) - timedelta(seconds=seconds)).isoformat()
+    with get_connection() as conn:
+        cursor = conn.execute(
+            "DELETE FROM idempotency_keys WHERE status = ? AND created_at < ?",
+            (PROCESSING, limite),
+        )
+        return cursor.rowcount

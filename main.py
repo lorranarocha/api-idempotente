@@ -1,3 +1,4 @@
+import asyncio
 import hashlib
 import json
 import time
@@ -21,10 +22,23 @@ class APIError(Exception):
         self.message = message
 
 
+async def cleanup_loop():
+    """A cada 60 segundos, limpa chaves antigas e travadas."""
+    while True:
+        await asyncio.sleep(60)
+        try:
+            database.delete_old_records(hours=24)
+            database.release_stale_processing(seconds=30)
+        except Exception:
+            pass  # a limpeza nunca pode derrubar a API
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     database.init_db()
+    task = asyncio.create_task(cleanup_loop())
     yield
+    task.cancel()
 
 
 app = FastAPI(title="API Idempotente", version="1.0.0", lifespan=lifespan)
@@ -62,7 +76,6 @@ async def validation_error_handler(request: Request, exc: RequestValidationError
 
 @app.exception_handler(Exception)
 async def unexpected_error_handler(request: Request, exc: Exception):
-    # Nunca vaza detalhes internos para o cliente
     return JSONResponse(
         status_code=500,
         content=error_body("INTERNAL_ERROR", "Erro interno do servidor"),
