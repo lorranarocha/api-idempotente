@@ -87,6 +87,23 @@ class OrderIn(BaseModel):
     currency: str = Field(min_length=3, max_length=3)
     description: str | None = None
 
+class OrderOut(BaseModel):
+    id: UUID
+    status: str
+    amount: float
+    currency: str
+    description: str | None = None
+
+
+class ErrorDetail(BaseModel):
+    code: str
+    message: str
+    details: list[dict] | None = None
+
+
+class ErrorResponse(BaseModel):
+    error: ErrorDetail    
+
 
 def hash_body(body: OrderIn) -> str:
     raw = json.dumps(body.model_dump(), sort_keys=True)
@@ -99,11 +116,35 @@ def process_order(body: OrderIn) -> dict:
     return {"id": str(uuid4()), "status": "CREATED", **body.model_dump()}
 
 
-@app.post("/api/v1/orders", status_code=201)
+@app.post(
+    "/api/v1/orders",
+    status_code=201,
+    response_model=OrderOut,
+    summary="Cria uma ordem de pagamento (idempotente)",
+    description=(
+        "Cria uma ordem. Reenviar a mesma `Idempotency-Key` com o mesmo corpo "
+        "devolve a ordem original, sem criar outra (header "
+        "`Idempotent-Replayed: true`)."
+    ),
+    responses={
+        409: {
+            "model": ErrorResponse,
+            "description": "Requisição com a mesma chave ainda em andamento",
+        },
+        422: {
+            "model": ErrorResponse,
+            "description": "Dados inválidos ou chave reutilizada com outro corpo",
+        },
+        500: {"model": ErrorResponse, "description": "Erro interno"},
+    },
+)
 def create_order(
     body: OrderIn,
     response: Response,
-    idempotency_key: UUID = Header(...),
+    idempotency_key: UUID = Header(
+    ...,
+    description="UUID único por operação. Reenvie o mesmo valor ao repetir a requisição.",
+),
 ):
     key = str(idempotency_key)
     body_hash = hash_body(body)
