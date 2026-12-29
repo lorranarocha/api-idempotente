@@ -2,7 +2,7 @@
 
 API REST de ordens de pagamento que demonstra o conceito de **idempotência**: enviar a mesma requisição várias vezes produz o mesmo resultado que enviá-la uma única vez.
 
-Desafio 0002 - API Idempotente. Feito por [Lorrana Rocha](https://github.com/lorranarocha).
+Desafio  - API Idempotente. Feito por [Lorrana Rocha](https://github.com/lorranarocha).
 
 ## Por que idempotência?
 
